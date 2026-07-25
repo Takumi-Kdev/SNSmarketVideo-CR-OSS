@@ -1,0 +1,39 @@
+# Dependencies
+node_modules/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Downloaded tools (large binaries)
+tools/
+
+# Runtime data (configs may contain secrets)
+data/
+
+# Generated output
+output/
+dist/
+
+# Logs
+logs/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Tauri (not used in current Python-based architecture)
+src-tauri/
+
+# OS
+.DS_Store
+Thumbs.db
