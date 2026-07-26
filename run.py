@@ -23,7 +23,7 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8899"))
 
     print("=" * 50)
-    print("  Short Video Maker v0.1.0")
+    print("  Short Video Maker v1.7.0")
     print("  SNS Marketing Video Creator")
     print("=" * 50)
     print(f"  Backend: http://{host}:{port}")

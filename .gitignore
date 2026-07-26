@@ -34,6 +34,12 @@ logs/
 # Tauri (not used in current Python-based architecture)
 src-tauri/
 
+# PyInstaller
+build/
+build_exe/
+dist_exe/
+*.spec
+
 # OS
 .DS_Store
 Thumbs.db

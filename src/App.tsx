@@ -4,11 +4,15 @@ import WorkspaceCreate from './pages/WorkspaceCreate'
 import WorkspaceDetail from './pages/WorkspaceDetail'
 import SetupWizard from './pages/SetupWizard'
 import Help from './pages/Help'
+import PostsDashboard from './pages/PostsDashboard'
+import SettingsPage from './pages/SettingsPage'
 
 const navItems = [
   { path: '/', label: 'ダッシュボード', icon: '◫' },
+  { path: '/posts', label: '投稿状況', icon: '📊' },
+  { path: '/settings', label: '設定', icon: '⚙' },
   { path: '/workspace/new', label: '新規作成', icon: '+' },
-  { path: '/setup', label: 'セットアップ', icon: '⚙' },
+  { path: '/setup', label: 'セットアップ', icon: '🔧' },
   { path: '/help', label: 'ヘルプ', icon: '?' },
 ]
 
@@ -20,7 +24,7 @@ export default function App() {
       <nav className="w-56 bg-slate-800 border-r border-slate-700 flex flex-col flex-shrink-0 hidden md:flex">
         <div className="p-4 border-b border-slate-700">
           <h1 className="text-lg font-bold text-white tracking-tight">Short Video Maker</h1>
-          <p className="text-xs text-slate-400 mt-1">v0.1.0</p>
+          <p className="text-xs text-slate-400 mt-1">v1.7.0</p>
         </div>
         <div className="flex-1 py-4">
           {navItems.map((item) => (
@@ -65,6 +69,8 @@ export default function App() {
       <main className="flex-1 overflow-y-auto pb-16 md:pb-0">
         <Routes>
           <Route path="/" element={<Dashboard />} />
+          <Route path="/posts" element={<PostsDashboard />} />
+          <Route path="/settings" element={<SettingsPage />} />
           <Route path="/workspace/new" element={<WorkspaceCreate />} />
           <Route path="/workspace/:id" element={<WorkspaceDetail />} />
           <Route path="/setup" element={<SetupWizard />} />

@@ -70,6 +70,14 @@ from .project import (
     save_draft, get_drafts, publish_draft,
     get_project_stats, update_project_phase,
 )
+from .resource_guard import check_resources, broadcast_resource_warning, get_gpu_semaphore, select_encoder
+from .monitor import anomaly_monitor, get_task_stats, get_uptime_str, record_task
+from .command_runner import get_runner
+from .posts_api import get_posts_history, get_scheduled_posts, get_posts_stats, record_post_event
+from .settings_api import (
+    get_all_settings, update_settings, get_cleanup_candidates,
+    execute_cleanup, backup_settings, restore_settings, copy_workspace_settings,
+)
 
 BASE_DIR = Path(__file__).parent.parent
 DATA_DIR = BASE_DIR / "data"
@@ -112,7 +120,11 @@ async def lifespan(app: FastAPI):
     asyncio.create_task(start_scheduler(
         broadcast_func=lambda msg: ws_manager.broadcast(msg)
     ))
+    # Start anomaly monitor
+    asyncio.create_task(anomaly_monitor(broadcast=True))
     yield
+    # Cleanup on shutdown
+    get_runner().cleanup_all()
 
 
 app = FastAPI(title="Short Video Maker", version="0.1.1", lifespan=lifespan)
@@ -873,6 +885,110 @@ async def api_storage_archive(req: dict | None = None):
 async def api_storage_cleanup():
     removed = cleanup_empty_dirs()
     return {"removed_dirs": removed}
+
+
+# ─── Monitoring ───
+
+@app.get("/api/monitor/stats")
+async def api_monitor_stats():
+    return get_task_stats()
+
+
+@app.get("/api/monitor/uptime")
+async def api_monitor_uptime():
+    return {"uptime": get_uptime_str(), "uptime_seconds": get_uptime_seconds()}
+
+
+@app.get("/api/monitor/resources")
+async def api_monitor_resources():
+    return check_resources(output_dir=str(OUTPUT_DIR))
+
+
+@app.get("/api/monitor/health")
+async def api_monitor_full_health():
+    import time, psutil
+    start = time.perf_counter()
+    try:
+        import urllib.request
+        urllib.request.urlopen("http://127.0.0.1:8899/api/health", timeout=2)
+        api_ok = True
+    except Exception:
+        api_ok = False
+    rt = time.perf_counter() - start
+
+    mem = psutil.virtual_memory()
+    from .task_queue import get_task_queue
+    tq = get_task_queue()
+    queued = sum(q.qsize() for q in tq.queues.values())
+
+    return {
+        "api_ok": api_ok,
+        "response_time_s": round(rt, 3),
+        "memory_percent": mem.percent,
+        "memory_available_gb": round(mem.available / (1024**3), 1),
+        "queue_depth": queued,
+        "uptime": get_uptime_str(),
+    }
+
+
+# ─── Posts Dashboard ───
+
+@app.get("/api/posts/history")
+async def api_posts_history(
+    workspace_id: str = "", platform: str = "", status: str = "",
+    from_date: str = "", to_date: str = "", limit: int = 50,
+):
+    return await get_posts_history(workspace_id, platform, status, from_date, to_date, limit)
+
+
+@app.get("/api/posts/scheduled")
+async def api_posts_scheduled():
+    return await get_scheduled_posts()
+
+
+@app.get("/api/posts/stats")
+async def api_posts_stats(workspace_id: str = "", platform: str = ""):
+    return await get_posts_stats(workspace_id, platform)
+
+
+# ═══════════════════════════════════════
+#  SETTINGS & LONG-TERM MANAGEMENT
+# ═══════════════════════════════════════
+
+@app.get("/api/settings/all")
+async def api_settings_all():
+    return await get_all_settings()
+
+
+@app.put("/api/settings/update")
+async def api_settings_update(req: dict):
+    return update_settings(req.get("category", ""), req.get("data", {}))
+
+
+@app.get("/api/workspace/cleanup/candidates")
+async def api_cleanup_candidates():
+    return await get_cleanup_candidates()
+
+
+@app.post("/api/workspace/cleanup/execute")
+async def api_cleanup_execute(req: dict):
+    return execute_cleanup(req.get("ids", []))
+
+
+@app.post("/api/settings/backup")
+async def api_settings_backup():
+    path = backup_settings()
+    return FileResponse(path, filename=os.path.basename(path))
+
+
+@app.post("/api/settings/restore")
+async def api_settings_restore(req: dict):
+    return restore_settings(req.get("zip_path", ""))
+
+
+@app.post("/api/workspace/copy_settings")
+async def api_copy_settings(req: dict):
+    return copy_workspace_settings(req.get("from_id", ""), req.get("to_id", ""))
 
 
 # ═══════════════════════════════════════
