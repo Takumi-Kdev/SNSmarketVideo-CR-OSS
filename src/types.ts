@@ -10,6 +10,7 @@ export interface Workspace {
   bgm_mode: string
   tts_engine: string
   sub_mode: string
+  output_dir: string
   created_at: string
   updated_at: string
   thumbnail: string | null

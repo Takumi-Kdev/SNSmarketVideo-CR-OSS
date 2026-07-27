@@ -1,241 +1,223 @@
 import { useState, useEffect, useRef } from 'react'
 import { apiGet, apiPost } from '../api'
 
-interface ToolStatus {
-  name: string
-  installed: boolean
-  version: string | null
-  path: string | null
+interface ToolInfo {
+  name: string; icon: string; essential: boolean; category: string
+  status: string; path: string; version: string; details: string
+  download_url?: string; manual_url?: string; help: string; size_mb: number
 }
 
-interface DownloadProgress {
-  status: string
-  percent: number
-  message: string
+interface ProgressInfo {
+  status: string; percent: number; message: string
 }
+
+type TabKey = 'all' | 'media' | '3d' | 'tts' | 'music' | 'automation' | 'network'
+
+const TABS: { key: TabKey; label: string }[] = [
+  { key: 'all', label: 'すべて' },
+  { key: 'media', label: '動画/音声' },
+  { key: '3d', label: '3D' },
+  { key: 'tts', label: '音声合成' },
+  { key: 'music', label: 'BGM' },
+  { key: 'automation', label: '自動化' },
+  { key: 'network', label: 'ネットワーク' },
+]
 
 export default function SetupWizard() {
-  const [tools, setTools] = useState<ToolStatus[]>([])
-  const [checking, setChecking] = useState(false)
-  const [ffmpegProgress, setFfmpegProgress] = useState<DownloadProgress>({ status: 'idle', percent: 0, message: '' })
-  const [piperProgress, setPiperProgress] = useState<DownloadProgress>({ status: 'idle', percent: 0, message: '' })
-  const [manualFfmpeg, setManualFfmpeg] = useState('')
-  const [showManualFfmpeg, setShowManualFfmpeg] = useState(false)
-  const [manualBlender, setManualBlender] = useState('')
-  const [showManualBlender, setShowManualBlender] = useState(false)
-  const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  const piperPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const [tools, setTools] = useState<Record<string, ToolInfo>>({})
+  const [loading, setLoading] = useState(true)
+  const [activeTab, setActiveTab] = useState<TabKey>('all')
+  const [progress, setProgress] = useState<Record<string, ProgressInfo>>({})
+  const [manualPath, setManualPath] = useState('')
+  const [showBlenderPath, setShowBlenderPath] = useState(false)
+  const pollingRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
 
   useEffect(() => {
-    checkTools()
-    return () => {
-      if (pollingRef.current) clearInterval(pollingRef.current)
-      if (piperPollRef.current) clearInterval(piperPollRef.current)
-    }
+    loadTools()
+    return () => { if (pollingRef.current) clearInterval(pollingRef.current) }
   }, [])
 
-  const checkTools = async () => {
-    setChecking(true)
-    try {
-      const result = await apiGet<ToolStatus[]>('/api/tools')
-      setTools(result)
-    } catch { /* retry */ }
-    setChecking(false)
+  async function loadTools() {
+    setLoading(true)
+    const data = await apiGet<Record<string, ToolInfo>>('/api/tools/status')
+    setTools(data)
+    setLoading(false)
   }
 
-  const startFfmpegDownload = async () => {
-    setFfmpegProgress({ status: 'downloading', percent: 0, message: 'ダウンロードを開始...' })
-    try {
-      await apiPost('/api/tools/ffmpeg/download')
-      pollProgress('/api/tools/ffmpeg/progress', setFfmpegProgress, pollingRef, checkTools)
-    } catch {
-      setFfmpegProgress({ status: 'error', percent: 0, message: '開始に失敗' })
-    }
+  async function installTool(toolId: string) {
+    setProgress((p: any) => ({ ...p, [toolId]: { status: 'starting', percent: 0, message: '開始...' } }))
+    await apiPost('/api/tools/install', { tool_id: toolId })
+    startPolling(toolId)
   }
 
-  const startFfmpegManual = async () => {
-    if (!manualFfmpeg.trim()) return
-    setFfmpegProgress({ status: 'installing', percent: 0, message: '確認中...' })
-    try {
-      await apiPost('/api/tools/ffmpeg/download', { path: manualFfmpeg.trim() })
-      pollProgress('/api/tools/ffmpeg/progress', setFfmpegProgress, pollingRef, checkTools)
-    } catch {
-      setFfmpegProgress({ status: 'error', percent: 0, message: '開始に失敗' })
-    }
-  }
-
-  const startPiperDownload = async () => {
-    setPiperProgress({ status: 'downloading', percent: 0, message: 'ダウンロードを開始...' })
-    try {
-      await apiPost('/api/tools/piper/download')
-      pollProgress('/api/tools/piper/progress', setPiperProgress, piperPollRef, checkTools)
-    } catch {
-      setPiperProgress({ status: 'error', percent: 0, message: '開始に失敗' })
-    }
-  }
-
-  const setBlenderPath = async () => {
-    if (!manualBlender.trim()) return
-    try {
-      await apiPost('/api/tools/blender/path', { path: manualBlender.trim() })
-      checkTools()
-    } catch { /* ignore */ }
-  }
-
-  const downloadFont = async () => {
-    try {
-      await apiPost('/api/tools/fonts/download')
-    } catch { /* ignore */ }
-  }
-
-  const pollProgress = (
-    url: string,
-    setter: (p: DownloadProgress) => void,
-    ref: React.MutableRefObject<ReturnType<typeof setInterval> | null>,
-    onDone: () => void,
-  ) => {
-    if (ref.current) clearInterval(ref.current)
-    ref.current = setInterval(async () => {
-      try {
-        const p = await apiGet<DownloadProgress>(url)
-        setter(p)
-        if (p.status === 'complete' || p.status === 'error') {
-          if (ref.current) clearInterval(ref.current)
-          ref.current = null
-          setTimeout(onDone, 500)
+  function startPolling(toolId: string) {
+    if (pollingRef.current) clearInterval(pollingRef.current)
+    pollingRef.current = setInterval(async () => {
+      const p = await apiGet<Record<string, ProgressInfo>>(`/api/tools/progress?tool_id=${toolId}`)
+      if (p && p[toolId]) {
+        setProgress((prev: any) => ({ ...prev, [toolId]: p[toolId] }))
+        if (['complete', 'error', 'complete_no_model'].includes(p[toolId].status)) {
+          if (pollingRef.current) clearInterval(pollingRef.current)
+          pollingRef.current = undefined
+          setTimeout(loadTools, 500)
         }
-      } catch { /* ignore */ }
+      }
     }, 500)
   }
 
-  const isFfmpegBusy = ['downloading', 'extracting', 'installing'].includes(ffmpegProgress.status)
-  const isPiperBusy = ['downloading', 'extracting', 'downloading_model'].includes(piperProgress.status)
+  async function setBlenderPath() {
+    if (!manualPath.trim()) return
+    await apiPost('/api/tools/blender/path', { path: manualPath.trim() })
+    setShowBlenderPath(false)
+    loadTools()
+  }
+
+  async function downloadFont() {
+    await apiPost('/api/tools/fonts/download', {})
+    loadTools()
+  }
+
+  const filtered = Object.entries(tools).filter(([, t]) => activeTab === 'all' || t.category === activeTab)
+  const installed = Object.values(tools).filter(t => t.status === 'installed').length
+  const total = Object.values(tools).length
 
   return (
-    <div className="p-4 md:p-6 max-w-2xl mx-auto">
+    <div className="p-4 md:p-6 max-w-4xl mx-auto">
       <h2 className="text-2xl font-bold text-white mb-2">セットアップウィザード</h2>
-      <p className="text-slate-400 mb-6">必要な外部ツールの検出とインストール</p>
+      <p className="text-slate-400 mb-6">外部ツールの検出とインストール</p>
 
-      <div className="bg-slate-800 rounded-xl border border-slate-700 p-6 mb-6">
-        <div className="flex items-center justify-between mb-4">
-          <p className="text-sm font-semibold text-white">
-            検出結果: {tools.filter((t) => t.installed).length} / {tools.length} ツール導入済み
-          </p>
-          <button
-            onClick={checkTools}
-            disabled={checking}
-            className="bg-slate-700 hover:bg-slate-600 text-slate-300 text-xs px-4 py-1.5 rounded-lg transition-colors"
-          >
-            {checking ? '...' : '再スキャン'}
-          </button>
+      {/* Summary */}
+      <div className="grid grid-cols-3 gap-3 mb-6">
+        <div className="bg-slate-800 rounded-xl border border-slate-700 p-3 text-center">
+          <p className="text-2xl font-bold text-white">{installed}/{total}</p>
+          <p className="text-xs text-slate-400">インストール済み</p>
         </div>
-
-        <div className="space-y-3">
-          {tools.map((tool) => {
-            const isFFmpeg = tool.name === 'FFmpeg'
-            const isPiper = tool.name.startsWith('Piper')
-            const isBlender = tool.name === 'Blender'
-
-            return (
-              <div
-                key={tool.name}
-                className={`p-4 rounded-lg border ${
-                  tool.installed ? 'border-green-500/30 bg-green-500/5' : 'border-slate-600 bg-slate-700/50'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <span className={`text-lg ${tool.installed ? '' : 'opacity-30'}`}>
-                      {isFFmpeg ? '🎬' : isBlender ? '🎨' : isPiper ? '🔊' : tool.name.includes('Ollama') ? '🧠' : tool.name.includes('ComfyUI') ? '🖼' : tool.name.includes('MusicGen') ? '🎵' : '🔧'}
-                    </span>
-                    <div>
-                      <p className="text-sm font-medium text-white">{tool.name}</p>
-                      {tool.installed ? (
-                        <p className="text-xs text-green-400">
-                          {tool.version ? (tool.version.length > 20 ? 'v...' + tool.version.slice(-18) : `v${tool.version}`) : ''}
-                        </p>
-                      ) : (
-                        <p className="text-xs text-slate-500">未インストール</p>
-                      )}
-                    </div>
-                  </div>
-                  <span className={`inline-block w-3 h-3 rounded-full ${tool.installed ? 'bg-green-400' : 'bg-slate-500'}`} />
-                </div>
-
-                {!tool.installed && isFFmpeg && (
-                  <div className="mt-3 pt-3 border-t border-slate-600/50">
-                    {ffmpegProgress.status !== 'idle' && <ProgressBar progress={ffmpegProgress} />}
-                    {!isFfmpegBusy && ffmpegProgress.status !== 'complete' && (
-                      <div className="flex gap-2 flex-wrap">
-                        <button onClick={startFfmpegDownload} className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs px-3 py-1.5 rounded-lg transition-colors">自動DL</button>
-                        <button onClick={() => setShowManualFfmpeg(!showManualFfmpeg)} className="bg-slate-600 hover:bg-slate-500 text-slate-300 text-xs px-3 py-1.5 rounded-lg transition-colors">手動指定</button>
-                      </div>
-                    )}
-                    {isFfmpegBusy && <p className="text-xs text-indigo-400 animate-pulse mt-2">処理中...</p>}
-                    {showManualFfmpeg && !isFfmpegBusy && (
-                      <div className="mt-2 flex gap-2">
-                        <input type="text" value={manualFfmpeg} onChange={(e) => setManualFfmpeg(e.target.value)} placeholder="C:\ffmpeg または ZIPファイル" className="flex-1 bg-slate-900 border border-slate-600 rounded px-3 py-1.5 text-white text-xs placeholder:text-slate-500 focus:outline-none focus:border-indigo-500" />
-                        <button onClick={startFfmpegManual} className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap">インポート</button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {!tool.installed && isPiper && (
-                  <div className="mt-3 pt-3 border-t border-slate-600/50">
-                    {piperProgress.status !== 'idle' && <ProgressBar progress={piperProgress} />}
-                    {!isPiperBusy && piperProgress.status !== 'complete' && (
-                      <button onClick={startPiperDownload} className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs px-3 py-1.5 rounded-lg transition-colors">ダウンロード</button>
-                    )}
-                    {isPiperBusy && <p className="text-xs text-indigo-400 animate-pulse mt-2">処理中...</p>}
-                  </div>
-                )}
-
-                {!tool.installed && isBlender && (
-                  <div className="mt-3 pt-3 border-t border-slate-600/50">
-                    <button onClick={() => setShowManualBlender(!showManualBlender)} className="bg-slate-600 hover:bg-slate-500 text-slate-300 text-xs px-3 py-1.5 rounded-lg transition-colors">パスを設定</button>
-                    <a href="https://www.blender.org/download/" target="_blank" className="ml-2 text-indigo-400 hover:text-indigo-300 text-xs">公式サイト→</a>
-                    {showManualBlender && (
-                      <div className="mt-2 flex gap-2">
-                        <input type="text" value={manualBlender} onChange={(e) => setManualBlender(e.target.value)} placeholder="blender.exe のフルパス" className="flex-1 bg-slate-900 border border-slate-600 rounded px-3 py-1.5 text-white text-xs placeholder:text-slate-500 focus:outline-none focus:border-indigo-500" />
-                        <button onClick={setBlenderPath} className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap">設定</button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {!tool.installed && (tool.name.includes('ComfyUI') || tool.name.includes('MusicGen')) && (
-                  <div className="mt-3 pt-3 border-t border-slate-600/50">
-                    <p className="text-xs text-slate-500">手動インストールが必要です（任意）</p>
-                  </div>
-                )}
-              </div>
-            )
-          })}
+        <div className="bg-slate-800 rounded-xl border border-slate-700 p-3 text-center">
+          <p className="text-2xl font-bold text-green-400">{Object.values(tools).filter(t => t.essential && t.status === 'installed').length}</p>
+          <p className="text-xs text-slate-400">必須ツールOK</p>
+        </div>
+        <div className="bg-slate-800 rounded-xl border border-slate-700 p-3 text-center">
+          <button onClick={loadTools} disabled={loading} className="text-indigo-400 hover:text-indigo-300 text-sm">
+            {loading ? '読み込み中...' : '🔄 再スキャン'}
+          </button>
+          <p className="text-xs text-slate-400 mt-1">最新状態を取得</p>
         </div>
       </div>
 
-      <div className="bg-slate-800/50 rounded-xl border border-slate-700 p-4">
-        <h3 className="text-sm font-semibold text-white mb-2">その他</h3>
-        <button onClick={downloadFont} className="text-xs text-indigo-400 hover:text-indigo-300 mr-4">日本語フォントをダウンロード</button>
+      {/* Tabs */}
+      <div className="flex flex-wrap gap-1 mb-4">
+        {TABS.map(tab => (
+          <button key={tab.key} onClick={() => setActiveTab(tab.key)}
+            className={`px-3 py-1.5 rounded-lg text-xs transition-colors ${activeTab === tab.key ? 'bg-indigo-600 text-white' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'}`}>
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Tool Cards */}
+      <div className="space-y-3">
+        {filtered.map(([toolId, tool]) => {
+          const p = progress[toolId]
+          const isBusy = p && ['starting', 'downloading', 'extracting', 'installing', 'downloading_model', 'verifying'].includes(p.status)
+          const statusColor = tool.status === 'installed' ? 'border-green-500/30 bg-green-500/5' :
+            tool.status === 'partial' ? 'border-yellow-500/30 bg-yellow-500/5' : 'border-slate-600 bg-slate-700/50'
+
+          return (
+            <div key={toolId} className={`rounded-xl border ${statusColor} p-4`}>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <span className="text-2xl">{tool.icon}</span>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <p className="font-semibold text-white text-sm">{tool.name}</p>
+                      {tool.essential && <span className="bg-red-500/20 text-red-400 text-[10px] px-1.5 py-0.5 rounded">必須</span>}
+                      <span className="text-[10px] text-slate-500">{tool.size_mb}MB</span>
+                    </div>
+                    <p className="text-xs text-slate-400 mt-0.5">{tool.help}</p>
+                    {tool.details && <p className="text-xs mt-0.5" style={{ color: tool.status === 'installed' ? '#4ade80' : tool.status === 'partial' ? '#facc15' : '#94a3b8' }}>{tool.details}</p>}
+                  </div>
+                </div>
+                <StatusBadge status={tool.status} />
+              </div>
+
+              {/* Progress bar */}
+              {p && isBusy && (
+                <div className="mt-3">
+                  <div className="flex justify-between text-xs text-slate-400 mb-1">
+                    <span>{p.message}</span><span>{p.percent}%</span>
+                  </div>
+                  <div className="w-full bg-slate-700 rounded-full h-2">
+                    <div className="bg-indigo-500 h-2 rounded-full transition-all duration-500" style={{ width: `${p.percent}%` }} />
+                  </div>
+                </div>
+              )}
+
+              {/* Error message */}
+              {p?.status === 'error' && (
+                <p className="mt-2 text-xs text-red-400">{p.message}</p>
+              )}
+
+              {/* Action buttons */}
+              {!isBusy && tool.status !== 'installed' && (
+                <div className="mt-3 flex gap-2 flex-wrap">
+                  {toolId === 'ffmpeg' || toolId === 'piper' ? (
+                    <button onClick={() => installTool(toolId)}
+                      className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs px-3 py-1.5 rounded-lg transition-colors">
+                      自動インストール
+                    </button>
+                  ) : toolId === 'opencv' || toolId === 'musicgen' || toolId === 'playwright' || toolId === 'whisper' ? (
+                    <button onClick={() => installTool(toolId)}
+                      className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs px-3 py-1.5 rounded-lg transition-colors">
+                      pip install
+                    </button>
+                  ) : null}
+                  {toolId === 'blender' && (
+                    <button onClick={() => setShowBlenderPath(!showBlenderPath)}
+                      className="bg-slate-600 hover:bg-slate-500 text-slate-300 text-xs px-3 py-1.5 rounded-lg transition-colors">
+                      パスを設定
+                    </button>
+                  )}
+                  {tool.manual_url && (
+                    <a href={tool.manual_url} target="_blank"
+                      className="bg-slate-600/50 hover:bg-slate-500/50 text-slate-400 text-xs px-3 py-1.5 rounded-lg transition-colors">
+                      手動インストール ↗
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {/* Blender path input */}
+              {showBlenderPath && toolId === 'blender' && !isBusy && (
+                <div className="mt-3 flex gap-2">
+                  <input type="text" value={manualPath} onChange={e => setManualPath(e.target.value)}
+                    placeholder="C:\Program Files\Blender Foundation\Blender X.X\blender.exe"
+                    className="flex-1 bg-slate-900 border border-slate-600 rounded px-3 py-1.5 text-white text-xs focus:outline-none focus:border-indigo-500" />
+                  <button onClick={setBlenderPath}
+                    className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs px-3 py-1.5 rounded-lg whitespace-nowrap">設定</button>
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+
+      <div className="mt-8 pt-6 border-t border-slate-700 flex gap-4">
+        <button onClick={downloadFont}
+          className="bg-slate-700 hover:bg-slate-600 text-slate-300 text-sm px-4 py-2 rounded-lg transition-colors">
+          日本語フォントをダウンロード
+        </button>
       </div>
     </div>
   )
 }
 
-function ProgressBar({ progress }: { progress: DownloadProgress }) {
-  return (
-    <div className="mb-2">
-      <div className="flex items-center justify-between mb-1">
-        <span className="text-xs text-slate-400">{progress.message}</span>
-        <span className="text-xs text-slate-500">{progress.percent}%</span>
-      </div>
-      <div className="w-full bg-slate-700 rounded-full h-2">
-        <div
-          className={`h-2 rounded-full transition-all duration-300 ${progress.status === 'error' ? 'bg-red-500' : progress.status === 'complete' ? 'bg-green-500' : 'bg-indigo-500'}`}
-          style={{ width: `${progress.percent}%` }}
-        />
-      </div>
-    </div>
-  )
+function StatusBadge({ status }: { status: string }) {
+  const map: Record<string, { text: string; className: string }> = {
+    installed: { text: '利用可能', className: 'bg-green-500/20 text-green-400' },
+    partial: { text: '一部完了', className: 'bg-yellow-500/20 text-yellow-400' },
+    not_installed: { text: '未導入', className: 'bg-slate-500/20 text-slate-400' },
+    unknown: { text: '不明', className: 'bg-slate-500/20 text-slate-400' },
+  }
+  const { text, className } = map[status] || map.unknown
+  return <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${className}`}>{text}</span>
 }

@@ -17,7 +17,7 @@ from .models import (
 )
 from .workspace import (
     create_workspace, list_workspaces, get_workspace, delete_workspace,
-    update_workspace_settings, update_workspace_config,
+    update_workspace_settings, update_workspace_config, update_output_dir,
     add_log, list_logs, add_video_file, list_video_files,
 )
 from .websocket import manager as ws_manager
@@ -78,6 +78,10 @@ from .settings_api import (
     get_all_settings, update_settings, get_cleanup_candidates,
     execute_cleanup, backup_settings, restore_settings, copy_workspace_settings,
 )
+from .tool_manager import get_all_tools_status, install_tool, get_progress, download_font
+from .engines.smart_cropper import SmartCropper
+from .moderation import moderate_text, moderate_script, moderate_video_content
+from .engines.enhancer import VideoEnhancer
 
 BASE_DIR = Path(__file__).parent.parent
 DATA_DIR = BASE_DIR / "data"
@@ -87,6 +91,17 @@ DIST_DIR = BASE_DIR / "dist"
 os.environ["APP_DATA_DIR"] = str(DATA_DIR)
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+
+async def _resolve_output_dir(workspace_id: str) -> str:
+    """Get the output directory for a workspace. Creates it if needed."""
+    ws = await get_workspace(workspace_id)
+    if ws and ws.output_dir:
+        path = ws.output_dir
+    else:
+        path = str(OUTPUT_DIR / workspace_id)
+    os.makedirs(path, exist_ok=True)
+    return path
 
 
 async def log_broadcast(workspace_id: str, level: str, agent: str, message: str) -> WorkspaceLog:
@@ -148,6 +163,7 @@ async def api_create_workspace(req: CreateWorkspaceRequest):
         req.name, req.mode, req.description, req.settings,
         req.video_style, req.bgm_mode, req.tts_engine,
         req.sub_mode if hasattr(req, "sub_mode") else "",
+        req.output_dir if hasattr(req, "output_dir") else "",
     )
     # Initialize project
     init_project(ws.id, ws.name, ws.mode)
@@ -175,6 +191,13 @@ async def api_delete_workspace(workspace_id: str):
 async def api_update_settings(workspace_id: str, settings: dict):
     await update_workspace_settings(workspace_id, settings.get("settings", ""))
     return {"status": "updated"}
+
+
+@app.put("/api/workspaces/{workspace_id}/output_dir")
+async def api_update_output_dir(workspace_id: str, req: dict):
+    path = req.get("output_dir", "")
+    await update_output_dir(workspace_id, path)
+    return {"status": "updated", "output_dir": path}
 
 
 @app.put("/api/workspaces/{workspace_id}/config")
@@ -704,46 +727,9 @@ async def api_export_logs():
     return {"error": "No logs to export"}
 
 
-# ─── Tools Bulk Status ───
-
 @app.get("/api/tools/status")
-async def api_tools_bulk_status():
-    from .tools import get_ffmpeg_path, get_blender_path, check_piper
-
-    def status(installed, partial=False):
-        if installed:
-            return "installed"
-        if partial:
-            return "partial"
-        return "not_installed"
-
-    piper_info = check_piper()
-    piper_has_exe = __import__("os").path.exists(str(__import__("pathlib").Path(__file__).parent.parent / "tools" / "piper" / "piper.exe"))
-
-    result = {
-        "ffmpeg": {"status": status(get_ffmpeg_path() is not None), "name": "FFmpeg", "essential": True,
-                    "download_url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
-                    "help": "動画のエンコード・編集に必須です。"},
-        "blender": {"status": status(get_blender_path() is not None), "name": "Blender", "essential": False,
-                     "download_url": "https://www.blender.org/download/",
-                     "help": "3D/2Dアニメーション生成に使用します（任意）。"},
-        "piper": {"status": status(piper_info["installed"], piper_has_exe and not piper_info["installed"]),
-                   "name": "Piper TTS", "essential": False,
-                   "help": "高品質な日本語音声合成に使用します（任意）。セットアップ画面からダウンロードできます。"},
-        "musicgen": {"status": status(_check_import("audiocraft")), "name": "MusicGen", "essential": False,
-                      "help": "BGM自動生成に使用します（任意）。pip install audiocraft で導入。"},
-        "playwright": {"status": status(_check_import("playwright")), "name": "Playwright", "essential": False,
-                        "help": "Rumble自動投稿に使用します（任意）。pip install playwright && playwright install で導入。"},
-    }
-    return result
-
-
-def _check_import(module_name: str) -> bool:
-    try:
-        __import__(module_name)
-        return True
-    except ImportError:
-        return False
+async def api_tools_status():
+    return get_all_tools_status()
 
 
 # ─── Setup Wizard Config ───
@@ -989,6 +975,54 @@ async def api_settings_restore(req: dict):
 @app.post("/api/workspace/copy_settings")
 async def api_copy_settings(req: dict):
     return copy_workspace_settings(req.get("from_id", ""), req.get("to_id", ""))
+
+
+# ─── Unified Tool Manager ───
+
+@app.get("/api/tools/progress")
+async def api_tools_progress(tool_id: str = ""):
+    return get_progress(tool_id)
+
+
+@app.post("/api/tools/fonts/download")
+async def api_download_font():
+    return download_font()
+
+
+@app.post("/api/tools/blender/path")
+async def api_set_blender_path(req: dict):
+    path = req.get("path", "")
+    if path and os.path.exists(path):
+        from .config import save_config
+        save_config({"blender_path": path})
+        return {"status": "ok"}
+    return {"status": "error", "message": "Invalid path"}
+
+
+# ─── Smart Cropper (Content-Aware H→S) ───
+
+@app.post("/api/cropper/smart/analyze")
+async def api_smart_analyze(req: dict):
+    input_path = req.get("path", "")
+    if not input_path or not os.path.exists(input_path):
+        raise HTTPException(status_code=400, detail="File not found")
+    return await SmartCropper.analyze(input_path)
+
+
+@app.post("/api/cropper/smart/convert")
+async def api_smart_convert(req: dict):
+    input_path = req.get("path", "")
+    workspace_id = req.get("workspace_id", "default")
+    clips = req.get("clips", [])
+    add_text = req.get("text", "")
+
+    if not clips:
+        # Auto-select top 3 highlights
+        analysis = await SmartCropper.analyze(input_path)
+        clips = analysis.get("recommended_clips", [])[:3]
+
+    output_dir = str(OUTPUT_DIR / workspace_id)
+    return await SmartCropper.convert_to_shorts(input_path, output_dir, clips, add_text)
 
 
 # ═══════════════════════════════════════
@@ -1297,9 +1331,15 @@ async def api_download_font():
 
 @app.post("/api/workspaces/{workspace_id}/command")
 async def api_send_command(workspace_id: str, req: SendCommandRequest):
+    # Content safety check
+    mod = moderate_text(req.command)
+    if not mod["safe"]:
+        await log_broadcast(workspace_id, "error", "安全審査", f"違反検出: {', '.join(mod.get('flags', ['不適切な内容']))}")
+        await ws_manager.broadcast({"type": "error", "workspace_id": workspace_id, "message": mod['recommendation']})
+        return {"status": "blocked", "moderation": mod}
+
     await log_broadcast(workspace_id, "info", "オーケストレーター", f"指示を受け付けました: {req.command}")
 
-    # Analyze command with DeepSeek (or rule-based fallback)
     ws = await get_workspace(workspace_id)
     settings = ws.settings if ws else ""
     script_data = await analyze_command(req.command, settings)
@@ -1308,7 +1348,6 @@ async def api_send_command(workspace_id: str, req: SendCommandRequest):
                         f"解析結果: subject={script_data.get('subject')}, action={script_data.get('action')}, "
                         f"style={script_data.get('style')}, bgm={script_data.get('bgm_mood')}")
 
-    # Submit to task queue
     tq = get_task_queue()
     await tq.submit(
         workspace_id=workspace_id,
@@ -1341,7 +1380,7 @@ async def _do_video_generation(workspace_id: str, ctx: dict):
         if ws is None:
             return
 
-        output_dir = str(OUTPUT_DIR / workspace_id)
+        output_dir = await _resolve_output_dir(workspace_id)
         style = ctx.get("style", ws.video_style)
         # Only use 3d if workspace setting matches and Blender is available
         if style == "3d" and ws.video_style in ("3d", "3d"):
@@ -1513,6 +1552,25 @@ async def websocket_endpoint(websocket: WebSocket):
         ws_manager.disconnect(websocket)
     except Exception:
         ws_manager.disconnect(websocket)
+
+
+# ─── Content Moderation ───
+
+@app.post("/api/moderation/check")
+async def api_moderation_check(req: dict):
+    return moderate_text(req.get("text", ""))
+
+
+# ─── Video Enhancer ───
+
+@app.post("/api/enhancer/thumbnail")
+async def api_enhancer_thumbnail(req: dict):
+    ws_id = req.get("workspace_id", "default")
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    output = str(OUTPUT_DIR / ws_id / f"thumb_{ts}.png")
+    return await VideoEnhancer.generate_thumbnail(
+        req.get("video_path", ""), output, req.get("time_offset", 0.5),
+    )
 
 
 # ─── Open Output Folder ───

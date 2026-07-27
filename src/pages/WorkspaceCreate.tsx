@@ -14,6 +14,7 @@ export default function WorkspaceCreate() {
   const [bgmMode, setBgmMode] = useState('none')
   const [ttsEngine, setTtsEngine] = useState('auto')
   const [subMode, setSubMode] = useState('')
+  const [outputDir, setOutputDir] = useState('')
   const [loading, setLoading] = useState(false)
 
   const handleSubmit = async () => {
@@ -29,6 +30,7 @@ export default function WorkspaceCreate() {
         bgm_mode: bgmMode,
         tts_engine: ttsEngine,
         sub_mode: subMode,
+        output_dir: outputDir,
       })
       navigate(`/workspace/${ws.id}`)
     } catch {
@@ -174,6 +176,18 @@ export default function WorkspaceCreate() {
           rows={6}
           className="w-full bg-slate-800 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 resize-none"
         />
+      </div>
+
+      <div className="mb-6">
+        <label className="block text-sm font-medium text-slate-300 mb-2">作業ディレクトリ（空欄でデフォルト）</label>
+        <input
+          type="text"
+          value={outputDir}
+          onChange={(e) => setOutputDir(e.target.value)}
+          placeholder="例: D:\MyVideos\ProjectA（空欄で自動設定）"
+          className="w-full bg-slate-800 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+        />
+        <p className="text-xs text-slate-500 mt-1">生成された動画はこのフォルダに保存されます。既存のフォルダを指定してもデータは消えません。</p>
       </div>
 
       <div className="flex gap-3">

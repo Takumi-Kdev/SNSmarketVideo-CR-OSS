@@ -12,6 +12,7 @@ class Workspace(BaseModel):
     bgm_mode: str = "none"
     tts_engine: str = "auto"
     sub_mode: str = ""
+    output_dir: str = ""
     created_at: str
     updated_at: str
     thumbnail: Optional[str] = None
@@ -26,7 +27,8 @@ class CreateWorkspaceRequest(BaseModel):
     video_style: str = "telop"
     bgm_mode: str = "none"
     tts_engine: str = "auto"
-    sub_mode: str = ""  # For "edit" mode: "basic", "h2s" (horizontal→short)
+    sub_mode: str = ""
+    output_dir: str = ""  # For "edit" mode: "basic", "h2s" (horizontal→short)
 
 
 class UpdateWorkspaceConfig(BaseModel):

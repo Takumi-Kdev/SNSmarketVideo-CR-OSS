@@ -28,6 +28,7 @@ async def init_db(conn: aiosqlite.Connection):
             bgm_mode TEXT NOT NULL DEFAULT 'none',
             tts_engine TEXT NOT NULL DEFAULT 'auto',
             sub_mode TEXT NOT NULL DEFAULT '',
+            output_dir TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             thumbnail TEXT
@@ -74,7 +75,7 @@ async def init_db(conn: aiosqlite.Connection):
     """)
 
     # Migration: add new columns if they don't exist
-    for col, default in [("video_style", "telop"), ("bgm_mode", "none"), ("tts_engine", "auto"), ("sub_mode", "")]:
+    for col, default in [("video_style", "telop"), ("bgm_mode", "none"), ("tts_engine", "auto"), ("sub_mode", ""), ("output_dir", "")]:
         try:
             await conn.execute(f"SELECT {col} FROM workspaces LIMIT 1")
         except Exception:
